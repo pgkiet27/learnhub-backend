@@ -1,54 +1,54 @@
 # LearnHub Backend
 
-Backend của **LearnHub** — nền tảng học trực tuyến tích hợp AI (khóa luận tốt nghiệp). Kiến trúc microservices:
-7 service Spring Boot (Java 25) + 1 AI service (Python/FastAPI), giao tiếp qua REST nội bộ và RabbitMQ,
-mọi request từ frontend đi qua một API Gateway.
+Backend of **LearnHub**, an AI-powered online learning platform (graduation thesis). Microservices architecture:
+7 Spring Boot services (Java 25) + 1 AI service (Python/FastAPI), communicating over internal REST and RabbitMQ,
+with every request from the frontend going through an API Gateway.
 
 ```
 Frontend (Next.js) ──► API Gateway :8080 ──► identity / user / course / enrollment / payment / assessment / ai
                                                      │             ▲
-                                     RabbitMQ (learnhub.events)    │ REST nội bộ (/api/v1/internal/**)
+                                     RabbitMQ (learnhub.events)    │ internal REST (/api/v1/internal/**)
                                                      ▼             │
                                           notification-service ────┘
 ```
 
-## Các service
+## Services
 
-| Service | Port | Database | Chức năng |
+| Service | Port | Database | Responsibility |
 |---|---|---|---|
-| `api-gateway` | 8080 | — | Verify JWT, gắn `X-User-Id`/`X-User-Role`, route tới các service, CORS |
-| `identity-service` | 8081 | identity_db (5433) | Đăng nhập qua AWS Cognito, cấp JWT LearnHub, ghi nhận hoạt động đăng nhập |
-| `user-service` | 8082 | user_db (5434) | Hồ sơ, wishlist, cài đặt thông báo, ticket hỗ trợ |
-| `course-service` | 8083 | course_db (5435) | Khóa học, bài học, Q&A, đánh giá, coupon, duyệt khóa học, upload S3 |
-| `enrollment-service` | 8084 | enrollment_db (5436) | Đăng ký học, tiến độ, **job chấm điểm nguy cơ bỏ học (churn)** hằng đêm |
-| `payment-service` | 8085 | payment_db (5437) | Thanh toán Stripe, webhook, chia doanh thu, hoàn tiền |
-| `notification-service` | 8086 | — | Gửi email nhắc học khi học viên có nguy cơ bỏ học cao |
-| `assessment-service` | 8087 | assessment_db (5439) | Quiz trắc nghiệm, chấm điểm tự động, lịch sử làm bài |
-| `ai-service` (Python) | 8000 | ai_db + pgvector (5438) | RAG chatbot, tóm tắt bài học, dự đoán churn (scikit-learn) |
+| `api-gateway` | 8080 | — | Verifies JWT, sets `X-User-Id`/`X-User-Role`, routes to services, CORS |
+| `identity-service` | 8081 | identity_db (5433) | Sign-in via AWS Cognito, issues LearnHub JWTs, records sign-in activity |
+| `user-service` | 8082 | user_db (5434) | Profiles, wishlist, notification settings, support tickets |
+| `course-service` | 8083 | course_db (5435) | Courses, lessons, Q&A, reviews, coupons, course review, S3 uploads |
+| `enrollment-service` | 8084 | enrollment_db (5436) | Enrollments, progress, nightly **dropout risk (churn) scoring job** |
+| `payment-service` | 8085 | payment_db (5437) | Stripe payments, webhooks, revenue sharing, refunds |
+| `notification-service` | 8086 | — | Sends study reminder emails to students with high dropout risk |
+| `assessment-service` | 8087 | assessment_db (5439) | Multiple-choice quizzes, automatic grading, attempt history |
+| `ai-service` (Python) | 8000 | ai_db + pgvector (5438) | RAG chatbot, lesson summaries, churn prediction (scikit-learn) |
 
-`common` là thư viện dùng chung (DTO `ApiResponse`, exception, event RabbitMQ, filter xác thực từ gateway).
+`common` is the shared library (`ApiResponse` DTO, exceptions, RabbitMQ events, gateway authentication filter).
 
-### Tính năng AI — Student Churn Prediction
+### AI feature: Student Churn Prediction
 
-1. `enrollment-service` chạy job mỗi đêm (2:00, có **ShedLock** nên an toàn khi chạy nhiều replica), tính 8 feature cho
-   từng học viên đang học: tiến độ, số ngày chưa học, % xem video tuần qua, thời gian hoàn thành bài gần nhất
-   (enrollment-service), ngày đăng nhập & xu hướng đăng nhập (identity-service), số lần trượt quiz (assessment-service),
-   số ticket hỗ trợ (user-service).
-2. Gửi theo lô sang `ai-service` (`/api/v1/internal/ai/churn/predict-batch`), lưu `churn_score`, `churn_risk_level`.
-3. Học viên rủi ro cao → event `churn.high_risk` → `notification-service` gửi email nhắc học (cooldown 7 ngày,
-   tôn trọng cài đặt "Nhắc nhở học tập").
-4. Instructor xem danh sách học viên theo mức rủi ro tại `/instructor/courses/{id}/students`.
+1. `enrollment-service` runs a nightly job (at 2:00, guarded by **ShedLock** so it is safe with multiple replicas) that computes 8 features for
+   each active student: progress, days since last study, % of video watched last week, time to complete the latest lesson
+   (enrollment-service), sign-in days & sign-in trend (identity-service), failed quiz attempts (assessment-service),
+   support ticket count (user-service).
+2. Features are sent in batches to `ai-service` (`/api/v1/internal/ai/churn/predict-batch`), and `churn_score` and `churn_risk_level` are stored.
+3. High-risk students → `churn.high_risk` event → `notification-service` sends a study reminder email (7-day cooldown,
+   respecting the "Study reminders" setting).
+4. Instructors see students grouped by risk level at `/instructor/courses/{id}/students`.
 
-## Yêu cầu
+## Requirements
 
 - Docker Desktop (Docker Compose v2)
-- JDK 25 — chỉ cần khi build/chạy service trên máy thay vì trong Docker (đã có Maven Wrapper `./mvnw`)
-- Node.js 20+ — để chạy các script seed dữ liệu
-- Python 3.12 — chỉ cần khi chạy `ai-service` trên máy
+- JDK 25: only needed to build/run services on your machine instead of in Docker (Maven Wrapper `./mvnw` included)
+- Node.js 20+: to run the data seed scripts
+- Python 3.12: only needed to run `ai-service` on your machine
 
-## Cấu hình
+## Configuration
 
-1. **`docker/.env`** (dùng chung cho Compose) — tạo file với các biến:
+1. **`docker/.env`** (shared by Compose): create the file with these variables:
 
    ```
    POSTGRES_USER=learnhub
@@ -56,127 +56,127 @@ Frontend (Next.js) ──► API Gateway :8080 ──► identity / user / cours
    REDIS_PASSWORD=
    RABBITMQ_USER=guest
    RABBITMQ_PASSWORD=guest
-   JWT_SECRET=<chuỗi bí mật ≥ 256 bit, phải giống nhau ở gateway và identity-service>
+   JWT_SECRET=<secret string ≥ 256 bits, must be the same in the gateway and identity-service>
    ```
 
-2. **`.env` của từng service** — copy từ `.env.example` trong thư mục service và điền giá trị thật:
+2. **Each service's `.env`**: copy from `.env.example` in the service folder and fill in real values:
 
-   | File | Cần điền |
+   | File | Required values |
    |---|---|
    | `identity-service/.env` | Cognito: `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REGION` |
    | `course-service/.env` | S3: `AWS_PROFILE` (AWS SSO), `AWS_REGION`, `AWS_S3_BUCKET` |
    | `payment-service/.env` | Stripe: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` |
-   | `ai-service/.env` | `GEMINI_API_KEY` (lấy tại aistudio.google.com/apikey), `LLM_PROVIDER` |
-   | `notification-service/.env` | Không bắt buộc khi dev (email đi vào Mailpit); điền SMTP thật khi cần gửi email ra ngoài |
+   | `ai-service/.env` | `GEMINI_API_KEY` (get one at aistudio.google.com/apikey), `LLM_PROVIDER` |
+   | `notification-service/.env` | Not required for dev (emails go to Mailpit); fill in real SMTP settings to send emails externally |
 
-   Các file `.env` đã nằm trong `.gitignore` — **không commit secret**.
+   The `.env` files are already in `.gitignore`. **Do not commit secrets.**
 
-## Chạy bằng Docker Compose (khuyến nghị)
+## Run with Docker Compose (recommended)
 
-Chạy trong thư mục `docker/`:
+Run inside the `docker/` folder:
 
 ```bash
-# Toàn bộ: databases, Redis, RabbitMQ + tất cả service + Jaeger + Mailpit
+# Everything: databases, Redis, RabbitMQ + all services + Jaeger + Mailpit
 docker compose -f docker-compose.apps.yml up -d --build
 
-# Chỉ hạ tầng (DB, Redis, RabbitMQ) — khi muốn chạy service trên máy để debug
+# Infrastructure only (DB, Redis, RabbitMQ): when you want to run services on your machine for debugging
 docker compose up -d
 
-# Xem log / dừng
+# View logs / stop
 docker compose -f docker-compose.apps.yml logs -f enrollment-service
-docker compose -f docker-compose.apps.yml down          # thêm -v để xóa luôn dữ liệu DB
+docker compose -f docker-compose.apps.yml down          # add -v to also delete DB data
 ```
 
-Lần build đầu khá lâu vì Maven tải dependency bên trong Docker.
+The first build takes a while because Maven downloads dependencies inside Docker.
 
-### Seed dữ liệu mẫu
+### Seed sample data
 
 ```bash
-# 1. Khóa học mẫu (đọc thư mục test_data_courses/ nằm cạnh thư mục backend/)
+# 1. Sample courses (reads the test_data_courses/ folder next to the backend/ folder)
 node docker/seed/seed-courses.js
 
-# 2. Index nội dung bài học vào vector DB cho chatbot (tốn quota Gemini, chạy lại để tiếp tục)
+# 2. Index lesson content into the vector DB for the chatbot (uses Gemini quota; rerun to resume)
 docker compose -f docker/docker-compose.apps.yml exec ai-service python index_from_course_db.py
 
-# 3. (Tùy chọn) 8 học viên demo với hành vi học khác nhau cho churn prediction
-node docker/seed/seed-churn-demo.js            # thêm --remove để xóa
+# 3. (Optional) 8 demo students with different learning behaviors for churn prediction
+node docker/seed/seed-churn-demo.js            # add --remove to delete them
 ```
 
-### Chạy job churn ngay (không chờ 2:00)
+### Run the churn job now (without waiting for 2:00)
 
 ```bash
 curl -X POST http://localhost:8084/api/v1/internal/churn/run
 ```
 
-### Dữ liệu train cho churn (MLOps)
+### Churn training data (MLOps)
 
-Mỗi lần job chạy, feature của từng enrollment được lưu vào bảng `churn_feature_snapshots` (enrollment_db). Sau 14 ngày, snapshot được gán nhãn `churn` (1 = không học bài nào trong 14 ngày và chưa hoàn thành khóa). Bật `CHURN_EXPORT_ENABLED=true` và đặt `CHURN_EXPORT_BUCKET` trong `enrollment-service/.env` để đẩy lên S3:
+Each time the job runs, the features of every enrollment are saved to the `churn_feature_snapshots` table (enrollment_db). After 14 days, a snapshot is labeled `churn` (1 = no lessons studied in 14 days and the course is not completed). Set `CHURN_EXPORT_ENABLED=true` and `CHURN_EXPORT_BUCKET` in `enrollment-service/.env` to push them to S3:
 
 ```
-s3://<bucket>/churn/features/dt=YYYY-MM-DD/part-0.jsonl.gz   # ngay sau mỗi lần chạy
-s3://<bucket>/churn/labels/dt=YYYY-MM-DD/part-0.jsonl.gz     # dt = ngày snapshot, ghi sau 14 ngày
+s3://<bucket>/churn/features/dt=YYYY-MM-DD/part-0.jsonl.gz   # right after each run
+s3://<bucket>/churn/labels/dt=YYYY-MM-DD/part-0.jsonl.gz     # dt = snapshot date, written after 14 days
 ```
 
-Đẩy lại một ngày (ví dụ sau khi S3 lỗi):
+Re-export a single day (for example after an S3 failure):
 
 ```bash
 curl -X POST "http://localhost:8084/api/v1/internal/churn/export?date=2026-10-03"
 ```
 
-Model churn mặc định chạy ngay trong ai-service (file trong `churn_prediction/models`). Khi model đã được deploy lên SageMaker, đặt `CHURN_MODEL_BACKEND=sagemaker` và `CHURN_SAGEMAKER_ENDPOINT` trong `ai-service/.env`: ai-service chuyển tiếp request sang endpoint, enrollment-service không cần sửa gì. Định dạng request/response của endpoint và cách đóng gói nằm trong `churn_prediction/churn_inference.py`.
+By default the churn model runs inside ai-service (files in `churn_prediction/models`). Once the model is deployed to SageMaker, set `CHURN_MODEL_BACKEND=sagemaker` and `CHURN_SAGEMAKER_ENDPOINT` in `ai-service/.env`: ai-service forwards requests to the endpoint, and enrollment-service needs no changes. The endpoint's request/response format and packaging are described in `churn_prediction/churn_inference.py`.
 
-## Chạy một service trên máy (dev)
+## Run a single service on your machine (dev)
 
 ```bash
-# Hạ tầng chạy bằng Docker, service chạy bằng Maven
+# Infrastructure runs in Docker, the service runs with Maven
 docker compose -f docker/docker-compose.yml up -d
 ./mvnw install -N -DskipTests && ./mvnw install -pl common -DskipTests
 ./mvnw -pl enrollment-service spring-boot:run
 ```
 
-Mỗi service đọc `.env` trong thư mục của nó và mặc định kết nối `localhost` (port trong bảng trên).
+Each service reads the `.env` in its own folder and connects to `localhost` by default (ports in the table above).
 
 `ai-service`:
 
 ```bash
 cd ai-service
 python -m venv venv && venv\Scripts\activate          # macOS/Linux: source venv/bin/activate
-pip install -r requirements-dev.txt                    # requirements.txt nếu chỉ cần API
+pip install -r requirements-dev.txt                    # requirements.txt if you only need the API
 uvicorn app.main:app --reload --port 8000              # Swagger: http://localhost:8000/docs
-python gradio_app.py                                    # giao diện demo: http://localhost:7860
-python -m churn_prediction.train_model                  # train lại model churn
+python gradio_app.py                                    # demo UI: http://localhost:7860
+python -m churn_prediction.train_model                  # retrain the churn model
 ```
 
-## Test
+## Tests
 
 ```bash
-./mvnw test                                   # unit test
-./mvnw verify -pl enrollment-service -am      # + integration test (Testcontainers, cần Docker)
+./mvnw test                                   # unit tests
+./mvnw verify -pl enrollment-service -am      # + integration tests (Testcontainers, requires Docker)
 ```
 
-## Công cụ khi chạy local
+## Local tools
 
-| Công cụ | URL |
+| Tool | URL |
 |---|---|
-| Swagger từng service | `http://localhost:<port>/swagger-ui.html` (ai-service: `/docs`) |
+| Swagger for each service | `http://localhost:<port>/swagger-ui.html` (ai-service: `/docs`) |
 | RabbitMQ Management | http://localhost:15672 |
-| Mailpit (xem email đã gửi) | http://localhost:8025 |
+| Mailpit (view sent emails) | http://localhost:8025 |
 | Jaeger (tracing) | http://localhost:16686 |
 
 ## CI/CD
 
-Mỗi service có workflow riêng trong `.github/workflows/` (`<service>-ci.yml`): build & test → build Docker image →
-quét Trivy → push Docker Hub → cập nhật tag image trong repo `learnhub-infra` → ArgoCD tự deploy lên Kubernetes.
+Each service has its own workflow in `.github/workflows/` (`<service>-ci.yml`): build & test → build Docker image →
+Trivy scan → push to Docker Hub → update the image tag in the `learnhub-infra` repo → ArgoCD deploys to Kubernetes automatically.
 
-## Cấu trúc thư mục
+## Folder structure
 
 ```
 backend/
-├── common/                 # thư viện dùng chung
+├── common/                 # shared library
 ├── api-gateway/
 ├── identity-service/  user-service/  course-service/  enrollment-service/
 ├── payment-service/   assessment-service/  notification-service/
 ├── ai-service/             # Python: app/ (RAG chatbot), churn_prediction/ (model + MLOps scripts)
-├── docker/                 # docker-compose.yml (hạ tầng), docker-compose.apps.yml (toàn bộ), seed/
-└── .github/workflows/      # CI cho từng service
+├── docker/                 # docker-compose.yml (infrastructure), docker-compose.apps.yml (everything), seed/
+└── .github/workflows/      # CI for each service
 ```
